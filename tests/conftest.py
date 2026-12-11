@@ -110,6 +110,9 @@ class FakeButterflyMX:
         self.requests = []
         self.unlocks = []
         self.user_agents = []
+        self.graphql_headers = []
+        self.graphql_payloads = []
+        self.unlock_headers = []
         self._pending = {}  # state -> (challenge, client_id)
         self._authenticated = set()  # states whose login form was submitted successfully
         self._codes = {}  # code -> challenge
@@ -303,6 +306,8 @@ class FakeButterflyMX:
             status, body = self.graphql_override
             return web.Response(status=status, text=body)
         payload = await request.json()
+        self.graphql_headers.append(dict(request.headers))
+        self.graphql_payloads.append(payload)
         query = payload["query"]
         if "query Tenants" in query:
             return web.json_response({"data": {"tenants": {"nodes": [{"id": TENANT_ID, "name": "Unit 101"}]}}})
@@ -320,6 +325,7 @@ class FakeButterflyMX:
         self.requests.append("unlock")
         if not self._authorized(request):
             return web.Response(status=401)
+        self.unlock_headers.append(dict(request.headers))
         self.unlocks.append(await request.json())
         return web.Response(status=204)
 

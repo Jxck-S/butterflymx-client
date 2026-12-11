@@ -7,3 +7,10 @@ dist
 .venv
 .pytest_cache
 .ruff_cache
+
+# Traffic captures contain passwords and tokens
+dev/
+*.har
+*.flow
+*.mitm
+flows
