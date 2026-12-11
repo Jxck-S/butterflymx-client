@@ -185,3 +185,12 @@ async def test_owned_session_closed_by_context_manager(make_client):
         await client.get_tenants()
         session = client._get_session()
     assert session.closed
+
+
+async def test_login_pages_use_safari_user_agent_and_token_uses_app(make_client, fake):
+    client = make_client(token_file=None)
+    await client.login()
+    by_path = {(m, path): ua for m, path, ua in fake.path_user_agents}
+    assert by_path[("GET", "/oauth/authorize")] == client.LOGIN_USER_AGENT
+    assert by_path[("POST", "/login")] == client.LOGIN_USER_AGENT
+    assert by_path[("POST", "/oauth/token")] == client.USER_AGENT

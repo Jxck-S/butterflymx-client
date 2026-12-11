@@ -39,6 +39,7 @@ def _library_constants() -> dict[str, object]:
 
 seen: dict[str, Counter[str]] = {
     "USER_AGENT": Counter(),
+    "LOGIN_USER_AGENT": Counter(),
     "GRAPHQL_ACCEPT": Counter(),
     "APOLLO_CLIENT_LIBRARY": Counter(),
     "CLIENT_ID": Counter(),
@@ -56,6 +57,8 @@ def request(flow) -> None:  # mitmproxy hook
         seen["Alamofire User-Agent (app version and build)"][ua] += 1
     elif "CFNetwork" in ua:
         seen["USER_AGENT"][ua] += 1
+    elif "Safari" in ua and req.pretty_host.startswith("accounts."):
+        seen["LOGIN_USER_AGENT"][ua] += 1
     if req.path.split("?")[0].endswith("/graphql"):
         seen["GRAPHQL_ACCEPT"][req.headers.get("accept", "")] += 1
         try:
@@ -73,7 +76,8 @@ def request(flow) -> None:  # mitmproxy hook
 
 def done() -> None:  # mitmproxy hook
     lib = _library_constants()
-    current = {name: str(lib.get(name)) for name in ("USER_AGENT", "GRAPHQL_ACCEPT", "CLIENT_ID", "REDIRECT_URI")}
+    names = ("USER_AGENT", "LOGIN_USER_AGENT", "GRAPHQL_ACCEPT", "CLIENT_ID", "REDIRECT_URI")
+    current = {name: str(lib.get(name)) for name in names}
     current["APOLLO_CLIENT_LIBRARY"] = json.dumps(lib.get("APOLLO_CLIENT_LIBRARY"), sort_keys=True)
     for name, counts in seen.items():
         print(f"\n{name}")

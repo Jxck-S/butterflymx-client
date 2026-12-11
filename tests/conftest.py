@@ -110,6 +110,7 @@ class FakeButterflyMX:
         self.requests = []
         self.unlocks = []
         self.user_agents = []
+        self.path_user_agents = []  # (method, path, User-Agent) for every request
         self.graphql_headers = []
         self.graphql_payloads = []
         self.unlock_headers = []
@@ -330,7 +331,12 @@ class FakeButterflyMX:
         return web.Response(status=204)
 
     def app(self):
-        app = web.Application()
+        @web.middleware
+        async def record_user_agent(request, handler):
+            self.path_user_agents.append((request.method, request.path, request.headers.get("User-Agent")))
+            return await handler(request)
+
+        app = web.Application(middlewares=[record_user_agent])
         app.router.add_get("/oauth/authorize", self.authorize)
         app.router.add_post("/login", self.login)
         app.router.add_get("/login/new", self.login_error_page)

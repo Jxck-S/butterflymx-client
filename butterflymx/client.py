@@ -373,6 +373,13 @@ class ButterflyMXClient:
     # default: "<app>/<build> CFNetwork/<version> Darwin/<kernel>", so it changes
     # with every app build and iOS release. See README "Updating the iOS fingerprint".
     USER_AGENT = "butterflymx/1347 CFNetwork/3896.200.61 Darwin/27.2.0"
+    # The app opens the accounts login pages in Safari (an in-app browser), so
+    # those requests carry Safari's User-Agent and browser headers. Only the
+    # /oauth/token exchange uses USER_AGENT.
+    LOGIN_USER_AGENT = (
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 "
+        "(KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1"
+    )
     GRAPHQL_ACCEPT = "multipart/mixed;deferSpec=20220824,application/graphql-response+json,application/json"
     APOLLO_CLIENT_LIBRARY = {"name": "apollo-ios", "version": "2.4.0"}
 
@@ -752,7 +759,11 @@ class ButterflyMXClient:
         # unsafe=True so a test server on an IP address can keep the accounts
         # cookie. Hostname cookies (accounts.butterflymx.com) are stored either way.
         session = aiohttp.ClientSession(
-            headers={"User-Agent": self.USER_AGENT},
+            headers={
+                "User-Agent": self.LOGIN_USER_AGENT,
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Accept-Language": "en-US,en;q=0.9",
+            },
             cookie_jar=aiohttp.CookieJar(unsafe=True),
         )
         self._login_session = session
@@ -900,7 +911,7 @@ class ButterflyMXClient:
             "POST",
             f"{self.BASE_URL}/oauth/token",
             session=session,
-            headers={"User-Agent": self.USER_AGENT},
+            headers={"User-Agent": self.USER_AGENT, "Accept": "*/*"},
             data={
                 "grant_type": "authorization_code",
                 "code": code,
