@@ -74,7 +74,7 @@ ButterflyMXClient(
 *   `tokens`: Previously saved tokens (from `client.tokens`) to start with, so no login is needed.
 *   `on_tokens_updated`: Called with the new tokens dict whenever they change, so you can save them yourself. Can be a regular or `async` function.
 *   `client_id`: Override the OAuth client ID (see below).
-*   `user_agent`: Override the `User-Agent` header. The default mimics the iOS app.
+*   `user_agent`: Override the `User-Agent` header on API calls (not the login pages, which use `LOGIN_USER_AGENT`). The default mimics the iOS app (see [Updating the iOS fingerprint](#updating-the-ios-fingerprint)).
 *   `request_timeout`: Total timeout in seconds for each HTTP request.
 
 **Saving tokens yourself**
@@ -184,6 +184,30 @@ pytest
 ```
 
 CI runs all three on every push and pull request.
+
+### Updating the iOS fingerprint
+
+The client sends requests that look like the ButterflyMX iOS app's. Those values live as class constants at the top of `butterflymx/client.py`:
+
+| Constant | What it is | When it changes |
+|---|---|---|
+| `USER_AGENT` | iOS's default `<app>/<build> CFNetwork/<version> Darwin/<kernel>`, sent on API calls and the token exchange | Every app build and every iOS release |
+| `LOGIN_USER_AGENT` | Safari's User-Agent, sent on the accounts login pages, which the app opens in Safari | Every iOS release |
+| `GRAPHQL_ACCEPT` | The `Accept` header Apollo iOS sends on GraphQL calls | When the app updates Apollo |
+| `APOLLO_CLIENT_LIBRARY` | Sent in each GraphQL body as `extensions.clientLibrary` | When the app updates Apollo |
+| `CLIENT_ID`, `REDIRECT_URI` | The app's public OAuth client (PKCE, no secret) | Rarely |
+
+GraphQL calls also send `x-bmx-service: denizen-api` and an `operationName` taken from the query. Unlock calls send only `Accept: */*`, `Content-Type`, `Authorization` and `User-Agent`, as the app does.
+
+To refresh them, capture the app's traffic with [mitmproxy](https://mitmproxy.org) (log in and open a door with SSL interception on), then run:
+
+```bash
+mitmdump -nr <capture file> -q -s tools/ios_fingerprint.py
+```
+
+It prints each value from the capture next to the library's, marked `[DIFFERENT]` where they differ. It never prints tokens or passwords, but the capture file itself contains both, so keep it out of the repo.
+
+The App Store version (`https://itunes.apple.com/lookup?bundleId=com.butterflymx.butterflymx`) shows when a new release is out, but not the build number the `User-Agent` needs.
 
 ## License
 

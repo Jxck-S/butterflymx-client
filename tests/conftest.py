@@ -110,6 +110,10 @@ class FakeButterflyMX:
         self.requests = []
         self.unlocks = []
         self.user_agents = []
+        self.path_user_agents = []  # (method, path, User-Agent) for every request
+        self.graphql_headers = []
+        self.graphql_payloads = []
+        self.unlock_headers = []
         self._pending = {}  # state -> (challenge, client_id)
         self._authenticated = set()  # states whose login form was submitted successfully
         self._codes = {}  # code -> challenge
@@ -303,6 +307,8 @@ class FakeButterflyMX:
             status, body = self.graphql_override
             return web.Response(status=status, text=body)
         payload = await request.json()
+        self.graphql_headers.append(dict(request.headers))
+        self.graphql_payloads.append(payload)
         query = payload["query"]
         if "query Tenants" in query:
             return web.json_response({"data": {"tenants": {"nodes": [{"id": TENANT_ID, "name": "Unit 101"}]}}})
@@ -320,11 +326,17 @@ class FakeButterflyMX:
         self.requests.append("unlock")
         if not self._authorized(request):
             return web.Response(status=401)
+        self.unlock_headers.append(dict(request.headers))
         self.unlocks.append(await request.json())
         return web.Response(status=204)
 
     def app(self):
-        app = web.Application()
+        @web.middleware
+        async def record_user_agent(request, handler):
+            self.path_user_agents.append((request.method, request.path, request.headers.get("User-Agent")))
+            return await handler(request)
+
+        app = web.Application(middlewares=[record_user_agent])
         app.router.add_get("/oauth/authorize", self.authorize)
         app.router.add_post("/login", self.login)
         app.router.add_get("/login/new", self.login_error_page)

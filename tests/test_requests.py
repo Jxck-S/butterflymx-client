@@ -126,11 +126,44 @@ async def test_user_agent_override(make_client, fake):
     assert fake.user_agents == ["my-agent/1.0"]
 
 
-async def test_headers_mimic_ios_app(client):
-    headers = client._api_headers()
+async def test_graphql_request_mimics_ios_app(client, fake):
+    await client.get_tenants()
+    headers = fake.graphql_headers[-1]
     assert headers["Authorization"] == f"Bearer {client.access_token}"
-    assert headers["apollographql-client-name"] == "com.butterflymx.butterflymx-apollo-ios"
     assert headers["User-Agent"] == client.USER_AGENT
+    assert headers["Accept"] == client.GRAPHQL_ACCEPT
+    assert headers["x-bmx-service"] == "denizen-api"
+    # The current iOS app identifies Apollo in the body, not with this header
+    assert "apollographql-client-name" not in {k.lower() for k in headers}
+    payload = fake.graphql_payloads[-1]
+    assert payload["extensions"] == {"clientLibrary": {"name": "apollo-ios", "version": "2.4.0"}}
+    assert payload["operationName"] == "Tenants"
+
+
+async def test_graphql_operation_name_from_tenant_queries(client, fake):
+    tenant = (await client.get_tenants())[0]
+    await tenant.get_doors()
+    await tenant.get_access_logs()
+    names = [p["operationName"] for p in fake.graphql_payloads]
+    assert names == ["Tenants", "TenantAccessPoints", "TenantDoorReleases"]
+
+
+async def test_anonymous_graphql_query_has_no_operation_name(client, fake):
+    tenant = (await client.get_tenants())[0]
+    query = "query ($ids: [ID!]!) { nodes(ids: $ids) { ... on Tenant { accessPoints { nodes { id } } } } }"
+    await client.query_graphql(query, variables={"ids": [tenant.id]})
+    assert "operationName" not in fake.graphql_payloads[-1]
+
+
+async def test_unlock_sends_only_rest_headers(client, fake):
+    door = (await (await client.get_tenants())[0].get_doors())[0]
+    await door.open()
+    headers = {k.lower(): v for k, v in fake.unlock_headers[-1].items()}
+    assert headers["accept"] == "*/*"
+    assert headers["user-agent"] == client.USER_AGENT
+    assert headers["authorization"] == f"Bearer {client.access_token}"
+    assert "x-bmx-service" not in headers
+    assert "apollographql-client-name" not in headers
 
 
 async def test_provided_session_is_used_and_not_closed(make_client):
@@ -152,3 +185,12 @@ async def test_owned_session_closed_by_context_manager(make_client):
         await client.get_tenants()
         session = client._get_session()
     assert session.closed
+
+
+async def test_login_pages_use_safari_user_agent_and_token_uses_app(make_client, fake):
+    client = make_client(token_file=None)
+    await client.login()
+    by_path = {(m, path): ua for m, path, ua in fake.path_user_agents}
+    assert by_path[("GET", "/oauth/authorize")] == client.LOGIN_USER_AGENT
+    assert by_path[("POST", "/login")] == client.LOGIN_USER_AGENT
+    assert by_path[("POST", "/oauth/token")] == client.USER_AGENT

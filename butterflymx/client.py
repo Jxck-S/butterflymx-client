@@ -358,6 +358,9 @@ def _pause_cancellation(task: asyncio.Task[Any] | None) -> bool:
         paused = True
     return paused
 
+# The name in "query Foo(...) {", sent as operationName like the iOS app does
+_OPERATION_NAME = re.compile(r"^\s*(?:query|mutation)\s+([A-Za-z_]\w*)")
+
 
 class ButterflyMXClient:
     CLIENT_ID = "0e3aeeb7cec2782b9fb21352a4349a44405ed5d7674072416b6481d51abfd6b6"
@@ -365,7 +368,20 @@ class ButterflyMXClient:
     BASE_URL = "https://accounts.butterflymx.com"
     API_URL = "https://api.butterflymx.com/denizen/v1/graphql"
     UNLOCK_URL = "https://api.unlock.prod.butterflymx.com/v1/access-point"
-    USER_AGENT = "butterflymx/699 CFNetwork/3860.200.71 Darwin/25.1.0"
+    # Request fingerprint of the iOS app, captured from ButterflyMX iOS 1001.126.0
+    # (build 1347) on iOS 27.2.1, December 2026. The User-Agent is CFNetwork's
+    # default: "<app>/<build> CFNetwork/<version> Darwin/<kernel>", so it changes
+    # with every app build and iOS release. See README "Updating the iOS fingerprint".
+    USER_AGENT = "butterflymx/1347 CFNetwork/3896.200.61 Darwin/27.2.0"
+    # The app opens the accounts login pages in Safari (an in-app browser), so
+    # those requests carry Safari's User-Agent and browser headers. Only the
+    # /oauth/token exchange uses USER_AGENT.
+    LOGIN_USER_AGENT = (
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 "
+        "(KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1"
+    )
+    GRAPHQL_ACCEPT = "multipart/mixed;deferSpec=20220824,application/graphql-response+json,application/json"
+    APOLLO_CLIENT_LIBRARY = {"name": "apollo-ios", "version": "2.4.0"}
 
     def __init__(
         self,
@@ -563,14 +579,16 @@ class ButterflyMXClient:
             raise ButterflyMXAuthError(msg)
         raise ButterflyMXApiError(msg)
 
-    def _api_headers(self) -> dict[str, str]:
+    def _api_headers(self, *, graphql: bool = False) -> dict[str, str]:
+        """Headers the iOS app sends: the plain REST set, plus extras on GraphQL calls."""
         headers = {
             "User-Agent": self.USER_AGENT,
             "Accept": "*/*",
             "Content-Type": "application/json",
-            "apollographql-client-name": "com.butterflymx.butterflymx-apollo-ios",
-            "x-bmx-service": "denizen-api",
         }
+        if graphql:
+            headers["Accept"] = self.GRAPHQL_ACCEPT
+            headers["x-bmx-service"] = "denizen-api"
         if self.access_token:
             headers["Authorization"] = f"Bearer {self.access_token}"
         return headers
@@ -741,7 +759,11 @@ class ButterflyMXClient:
         # unsafe=True so a test server on an IP address can keep the accounts
         # cookie. Hostname cookies (accounts.butterflymx.com) are stored either way.
         session = aiohttp.ClientSession(
-            headers={"User-Agent": self.USER_AGENT},
+            headers={
+                "User-Agent": self.LOGIN_USER_AGENT,
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Accept-Language": "en-US,en;q=0.9",
+            },
             cookie_jar=aiohttp.CookieJar(unsafe=True),
         )
         self._login_session = session
@@ -889,7 +911,7 @@ class ButterflyMXClient:
             "POST",
             f"{self.BASE_URL}/oauth/token",
             session=session,
-            headers={"User-Agent": self.USER_AGENT},
+            headers={"User-Agent": self.USER_AGENT, "Accept": "*/*"},
             data={
                 "grant_type": "authorization_code",
                 "code": code,
@@ -906,12 +928,12 @@ class ButterflyMXClient:
 
     # --- API ---
 
-    async def _authed_post(self, url: str, payload: dict[str, Any]) -> tuple[int, str]:
+    async def _authed_post(self, url: str, payload: dict[str, Any], *, graphql: bool = False) -> tuple[int, str]:
         """POST JSON with auth. Refreshes the token and retries once on 401."""
         await self.ensure_token()
         for attempt in range(2):
             token = self.access_token
-            status, text, _ = await self._request("POST", url, json=payload, headers=self._api_headers())
+            status, text, _ = await self._request("POST", url, json=payload, headers=self._api_headers(graphql=graphql))
             if status != 401 or attempt == 1:
                 break
             _LOGGER.info("Got 401, refreshing token and retrying")
@@ -927,7 +949,13 @@ class ButterflyMXClient:
         Raises:
             ButterflyMXApiError: the response had errors and no data, or wasn't JSON.
         """
-        _, text = await self._authed_post(self.API_URL, {"query": query, "variables": variables or {}})
+        payload: dict[str, Any] = {"extensions": {"clientLibrary": dict(self.APOLLO_CLIENT_LIBRARY)}}
+        match = _OPERATION_NAME.search(query)
+        if match:
+            payload["operationName"] = match.group(1)
+        payload["query"] = query
+        payload["variables"] = variables or {}
+        _, text = await self._authed_post(self.API_URL, payload, graphql=True)
         try:
             data = json.loads(text)
         except ValueError as e:
